@@ -16,7 +16,6 @@
 
 <p align="center">
   <img src="res/screenshot.png" width="330" alt="浅色主题">
-  <img src="res/screenshot-dark.png" width="330" alt="深色主题">
   <img src="res/screenshot-settings.png" width="215" alt="设置面板">
 </p>
 
