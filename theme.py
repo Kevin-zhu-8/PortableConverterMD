@@ -339,6 +339,8 @@ QMenu::separator {{
 
 /* ---------------------------------------------------------------- 弹窗 */
 QDialog {{ background: {t['surface']}; }}
+QDialog#completionDialog {{ background: {t['surface']}; }}
+QDialog#completionDialog QLabel {{ background: transparent; }}
 QWidget#card {{ background: {t['surface']}; }}
 QLabel#dlgTitle {{ color: {t['ink']}; }}
 QLabel#dlgSub {{ color: {t['ink2']}; }}

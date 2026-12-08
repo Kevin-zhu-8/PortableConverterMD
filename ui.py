@@ -490,6 +490,10 @@ class _CompletionDialog(QDialog):
         super().__init__(parent)
         self.output_dir = output_dir
         self.setWindowTitle("转换完成")
+        # 与主窗口/设置面板一致：无系统标题栏与边框，交给 DWM 圆角
+        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setObjectName("completionDialog")
         self.setMinimumWidth(400)
         self.setMaximumWidth(460)
         self.setModal(True)
@@ -581,6 +585,13 @@ class _CompletionDialog(QDialog):
             _font(btn_open, theme.F_SMALL, theme.W_MEDIUM)
 
         self._fade_in()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        theme.style_window(self)
+        parent = self.parentWidget()
+        if parent is not None:                     # 无边框后手动居中到主窗口
+            self.move(parent.frameGeometry().center() - self.rect().center())
 
     # ---- 工具 ----
 
