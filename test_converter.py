@@ -231,8 +231,8 @@ def test_zip_entries_are_converted(tmp_path):
 
 # ------------------------------------------------------------ 并行与尺寸自适应
 
-def test_scale_for_size_keeps_a4_at_two():
-    """普通 A4 页面保持 2 倍渲染，不因自适应变慢。"""
+def test_scale_for_size_keeps_a4_at_full_scale():
+    """普通 A4 页面使用完整渲染倍率，不因自适应降低清晰度。"""
     assert engine._scale_for_size(612, 792) == engine.PDF_RENDER_SCALE
 
 
@@ -244,7 +244,7 @@ def test_scale_for_size_shrinks_large_pages():
 def test_fit_image_shrinks_oversized():
     from PIL import Image
 
-    img = Image.new("RGB", (4000, 3000), "white")
+    img = Image.new("RGB", (5000, 4000), "white")
     out = engine._fit_image(img)
     assert max(out.size) <= engine.OCR_MAX_LONG_EDGE
 

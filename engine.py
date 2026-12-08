@@ -22,11 +22,11 @@ import ocr
 
 # ------------------------------------------------------------ 基础格式
 
-PDF_TEXT_MIN = 40          # 判定“该页有文本层”的最小字符数
-PDF_RENDER_SCALE = 2.0     # 扫描页渲染倍率（实测 2 倍是清晰度/速度的平衡点）
+PDF_TEXT_MIN = 100         # 判定“该页有文本层”的最小字符数（过低会让带页码的扫描页漏正文）
+PDF_RENDER_SCALE = 3.0     # 扫描页渲染倍率（质量优先，A4 约 2376px 长边）
 PDF_RENDER_SCALE_MIN = 0.5 # 超大页面（图纸）的下限，避免渲染出巨图
-OCR_TARGET_LONG_EDGE = 2000  # 送入 OCR 的图像目标长边（像素）
-OCR_MAX_LONG_EDGE = 2600     # 超过此长边才缩放，普通图片不重采样
+OCR_TARGET_LONG_EDGE = 3000  # 送入 OCR 的图像目标长边（像素）
+OCR_MAX_LONG_EDGE = 4000     # 超过此长边才缩放，普通图片不重采样
 MAX_WORKERS = max(1, min(4, os.cpu_count() or 2))  # 文件级并行度
 ZIP_MAX_ENTRIES = 500
 ZIP_MAX_ENTRY_BYTES = 50 * 1024 * 1024

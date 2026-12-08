@@ -151,6 +151,40 @@ def clean_text(text: str) -> str:
 
 # ------------------------------------------------------------ 识别
 
+def _lines_to_text(lines) -> str:
+    """按 bounding_rect 恢复阅读顺序，并合并被拆开的同一视觉行。
+
+    Windows OCR 不保证 result.lines 是阅读顺序：同一行的不同片段可能
+    先后返回，多行扫描件会因此错乱（实测同一视觉行两段 y 相差约 1px，
+    但会被整批排在后面）。
+    """
+    items = []
+    for line in lines:
+        words = list(line.words)
+        rect = words[0].bounding_rect if words else None
+        items.append((rect.y if rect else 0.0,
+                      rect.x if rect else 0.0,
+                      rect.height if rect else 1.0,
+                      line.text))
+    if not items:
+        return ""
+
+    heights = sorted(i[2] for i in items if i[2] > 0)
+    line_h = heights[len(heights) // 2] if heights else 1.0
+    items.sort(key=lambda t: (round(t[0] / line_h), t[1]))
+
+    out: list[str] = []
+    prev_row = None
+    for y, _x, _h, text in items:
+        row = round(y / line_h)
+        if out and row == prev_row:
+            out[-1] = f"{out[-1]} {text}"     # CJK 间的空格随后会被 clean_text 去掉
+        else:
+            out.append(text)
+        prev_row = row
+    return "\n".join(out)
+
+
 def _recognize_windows(img) -> str:
     import asyncio
 
@@ -171,7 +205,7 @@ def _recognize_windows(img) -> str:
 
     async def _run() -> str:
         result = await engine.recognize_async(bitmap)
-        return "\n".join(line.text for line in result.lines)
+        return _lines_to_text(result.lines)
 
     return asyncio.run(_run())
 

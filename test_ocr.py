@@ -30,6 +30,32 @@ def test_backend_label_is_readable():
     assert label in ("不可用",) or "OCR" in label or "Tesseract" in label
 
 
+# ------------------------------------------------------------ 行排序
+
+def _line(text, y, x, h=30):
+    from types import SimpleNamespace
+
+    rect = SimpleNamespace(x=x, y=y, width=10, height=h)
+    return SimpleNamespace(text=text, words=[SimpleNamespace(bounding_rect=rect)])
+
+
+def test_lines_to_text_restores_reading_order():
+    """Windows OCR 不保证 lines 是阅读顺序，必须按坐标重排。"""
+    lines = [_line("第三段", 60, 0), _line("第一段", 0, 0), _line("第二段", 30, 0)]
+    assert ocr._lines_to_text(lines) == "第一段\n第二段\n第三段"
+
+
+def test_lines_to_text_merges_split_visual_line():
+    """同一视觉行被拆成两段时，应按 x 顺序合并为一行。"""
+    lines = [_line("第 1 行", 0, 80), _line("正文一", 1, 166),
+             _line("第 2 行", 30, 80), _line("正文二", 31, 166)]
+    assert ocr._lines_to_text(lines) == "第 1 行 正文一\n第 2 行 正文二"
+
+
+def test_lines_to_text_handles_empty():
+    assert ocr._lines_to_text([]) == ""
+
+
 # ------------------------------------------------------------ 集成（需要系统 OCR）
 
 needs_ocr = pytest.mark.skipif(ocr.backend() == "", reason="本机没有可用的 OCR 后端")
