@@ -1,11 +1,13 @@
 """PortableConverterMD — 后台转换线程"""
 import os
+import threading
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 
 from PySide6.QtCore import QThread, Signal
 
 import settings
-from converter import close_file_log, convert_file, get_log_dir, get_logger
+from converter import MAX_WORKERS, close_file_log, convert_file, get_log_dir, get_logger
 
 
 class ConvertWorker(QThread):
@@ -30,8 +32,11 @@ class ConvertWorker(QThread):
         self.output_dir = output_dir
 
     def run(self):
-        results = []
         total = len(self.items)
+        # 按输入索引回填，保证 results 顺序与列表一致
+        results: list = [None] * total
+        lock = threading.Lock()
+        done = 0
 
         # 日志目录不可写也不能让线程死掉（安装目录对普通用户只读）
         try:
@@ -39,24 +44,38 @@ class ConvertWorker(QThread):
         except Exception:
             log = get_logger()
 
+        def _convert_one(index: int, row: int, file_path: str, out_dir: str) -> None:
+            nonlocal done
+            fname = os.path.basename(file_path)
+            self.file_started.emit(row, fname)
+            try:
+                out_path = convert_file(file_path, out_dir)
+                results[index] = {"file": file_path, "output": out_path, "error": None}
+                self.file_finished.emit(row, True, "")
+                log.info("转换成功: %s → %s", fname, out_path)
+            except Exception as e:
+                err_msg = f"{type(e).__name__}: {e}"
+                log.error("转换失败 [%s]: %s", fname, err_msg)
+                log.debug(traceback.format_exc())
+                results[index] = {"file": file_path, "output": None, "error": err_msg}
+                self.file_finished.emit(row, False, err_msg)
+            with lock:
+                done += 1
+                current = done
+            self.progress_updated.emit(current, total)
+
         try:
-            for i, (row, file_path) in enumerate(self.items):
-                fname = os.path.basename(file_path)
-                self.file_started.emit(row, fname)
-                try:
+            with ThreadPoolExecutor(max_workers=MAX_WORKERS) as ex:
+                for index, (row, file_path) in enumerate(self.items):
+                    # 在本线程算好输出目录，子线程不再访问 QSettings
                     out_dir = self.output_dir or settings.output_dir_for(file_path)
-                    out_path = convert_file(file_path, out_dir)
-                    results.append({"file": file_path, "output": out_path, "error": None})
-                    self.file_finished.emit(row, True, "")
-                    log.info("转换成功: %s → %s", fname, out_path)
-                except Exception as e:
-                    err_msg = f"{type(e).__name__}: {e}"
-                    log.error("转换失败 [%s]: %s", fname, err_msg)
-                    log.debug(traceback.format_exc())
-                    results.append({"file": file_path, "output": None, "error": err_msg})
-                    self.file_finished.emit(row, False, err_msg)
-                self.progress_updated.emit(i + 1, total)
+                    ex.submit(_convert_one, index, row, file_path, out_dir)
         finally:
             close_file_log()
+            # 提交阶段异常会留下未执行的槽位，回填错误避免 UI 读到 None
+            for index, (_, file_path) in enumerate(self.items):
+                if results[index] is None:
+                    results[index] = {"file": file_path, "output": None,
+                                      "error": "转换未执行（内部错误）"}
             # 无论发生什么都要通知 UI 复位，否则按钮会永久禁用
             self.conversion_done.emit(results)

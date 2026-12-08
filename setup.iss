@@ -9,7 +9,7 @@
 ;  5. MultiSelectModel=Player：多选文件时只调用一次、一次传入所有文件
 
 #define AppName "PortableConverterMD"
-#define AppVersion "2.1"
+#define AppVersion "2.2"
 #define AppExe "PortableConverterMD.exe"
 #define AppURL "https://github.com/your-org/PortableConverterMD"
 #define VerbKey "ConvertToMarkdown"
@@ -56,6 +56,7 @@ Name: "contextmenu"; Description: "添加右键菜单「{#VerbName}」（仅对�
 [Files]
 Source: "dist\{#AppName}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "NOTICE"; DestDir: "{app}"; Flags: ignoreversion
 

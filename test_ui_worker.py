@@ -305,3 +305,49 @@ def test_settings_panel_background_toggle_persists(qapp):
     panel.sw_background.setChecked(False)
     assert settings.keep_in_background() is False
     panel.close()
+
+
+# ------------------------------------------------------------ 并行转换
+
+def test_parallel_results_keep_input_order(qapp, tmp_path, monkeypatch):
+    """文件并行转换后，results 必须按输入顺序排列（UI 与调用方依赖）。"""
+    monkeypatch.setattr(ui._CompletionDialog, "exec", lambda self: 0)
+
+    files = []
+    for i in range(8):
+        p = tmp_path / f"f{i}.txt"
+        p.write_text(f"content {i}", encoding="utf-8")
+        files.append(str(p))
+
+    window = ui.MainWindow()
+    window._add_files(files)
+    results = _run_conversion(window, monkeypatch)
+
+    assert [r["file"] for r in results] == files
+    assert all(r["error"] is None for r in results)
+    assert all(os.path.exists(r["output"]) for r in results)
+    window.close()
+
+
+def test_worker_backfills_skipped_items_on_setup_error(qapp, tmp_path, monkeypatch):
+    """计算输出目录抛异常时，results 不能留 None（否则完成回调会崩）。"""
+    monkeypatch.setattr(settings, "logging_enabled", lambda: False)
+
+    def boom(_path):
+        raise OSError("no such dir")
+
+    monkeypatch.setattr(settings, "output_dir_for", boom)
+    src = tmp_path / "a.txt"
+    src.write_text("x", encoding="utf-8")
+
+    worker = ConvertWorker([(0, str(src))])
+    box = {}
+    worker.conversion_done.connect(lambda r: box.setdefault("r", r))
+    # 异常会继续抛给 QThread（生产环境仅打印），但 conversion_done 必须已发射
+    with pytest.raises(OSError):
+        worker.run()
+
+    results = box["r"]
+    assert len(results) == 1
+    assert results[0]["file"] == str(src)
+    assert results[0]["error"] is not None

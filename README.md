@@ -59,6 +59,8 @@
 
 从 [Releases]() 下载安装包，双击安装；或下载绿色免安装版，解压即用。
 
+版本历史见 [CHANGELOG.md](CHANGELOG.md)。
+
 ## 使用
 
 ### GUI 模式
@@ -174,6 +176,7 @@ OCR 后端优先级：**Windows 内置 OCR** → 若程序目录下存在 `tesse
 ├── test_ui_worker.py           # 界面 + 线程集成测试（勾选/删除/文件夹/标题栏/设置面板）
 ├── conftest.py                 # 固定 Qt 加载顺序 + 隔离测试用 QSettings
 ├── requirements.txt            # 依赖白名单
+├── CHANGELOG.md                # 更新日志
 ├── portable_converter_md.spec  # PyInstaller 配置
 ├── setup.iss                   # Inno Setup 安装包配置（按文件类型注册右键）
 ├── res/                        # 图标、截图

@@ -27,6 +27,11 @@ _backend = _BACKEND_UNKNOWN
 _backend_lock = threading.Lock()
 _local = threading.local()
 
+# 文件级并行与 PDF 页并行可能同时发生，限制实际并发识别的数量，
+# 避免每线程各建一个 OcrEngine 造成内存暴涨。
+MAX_OCR_CONCURRENCY = max(1, min(4, os.cpu_count() or 2))
+_recognize_slots = threading.Semaphore(MAX_OCR_CONCURRENCY)
+
 
 def tesseract_exe() -> str:
     """外部 Tesseract 可执行文件路径；没有则返回空串。"""
@@ -58,21 +63,21 @@ def _tesseract_lang() -> str:
 
 
 def _windows_modules():
-    """返回 (OcrEngine, BitmapDecoder, InMemoryRandomAccessStream, DataWriter)。"""
+    """返回 (OcrEngine, SoftwareBitmap, BitmapPixelFormat, DataWriter)。"""
     try:  # pywinrt >= 2.0 拆分包
-        from winrt.windows.graphics.imaging import BitmapDecoder
+        from winrt.windows.graphics.imaging import BitmapPixelFormat, SoftwareBitmap
         from winrt.windows.media.ocr import OcrEngine
-        from winrt.windows.storage.streams import DataWriter, InMemoryRandomAccessStream
+        from winrt.windows.storage.streams import DataWriter
 
-        return OcrEngine, BitmapDecoder, InMemoryRandomAccessStream, DataWriter
+        return OcrEngine, SoftwareBitmap, BitmapPixelFormat, DataWriter
     except ImportError:
-        from winsdk.windows.graphics.imaging import BitmapDecoder  # type: ignore
-        from winsdk.windows.media.ocr import OcrEngine  # type: ignore
-        from winsdk.windows.storage.streams import (  # type: ignore
-            DataWriter, InMemoryRandomAccessStream,
+        from winsdk.windows.graphics.imaging import (  # type: ignore
+            BitmapPixelFormat, SoftwareBitmap,
         )
+        from winsdk.windows.media.ocr import OcrEngine  # type: ignore
+        from winsdk.windows.storage.streams import DataWriter  # type: ignore
 
-        return OcrEngine, BitmapDecoder, InMemoryRandomAccessStream, DataWriter
+        return OcrEngine, SoftwareBitmap, BitmapPixelFormat, DataWriter
 
 
 def _windows_engine():
@@ -81,7 +86,7 @@ def _windows_engine():
     if engine is not None:
         return engine
 
-    OcrEngine, _, _, _ = _windows_modules()
+    OcrEngine = _windows_modules()[0]
     engine = OcrEngine.try_create_from_user_profile_languages()
     if engine is None:
         langs = list(OcrEngine.available_recognizer_languages)
@@ -137,22 +142,19 @@ def clean_text(text: str) -> str:
     """规整 OCR 输出：CJK 去内部空格、压缩连续空格、去掉行尾空白。"""
     if not text:
         return ""
-    out_lines = []
-    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-        line = _CJK_SPACE.sub("", line)
-        line = _MULTI_SPACE.sub(" ", line).strip()
-        if line:
-            out_lines.append(line)
-    return "\n".join(out_lines)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = _CJK_SPACE.sub("", text)          # 整段一次替换，比逐行调用正则快
+    text = _MULTI_SPACE.sub(" ", text)
+    lines = (line.strip() for line in text.split("\n"))
+    return "\n".join(line for line in lines if line)
 
 
 # ------------------------------------------------------------ 识别
 
 def _recognize_windows(img) -> str:
     import asyncio
-    import io
 
-    OcrEngine, BitmapDecoder, InMemoryRandomAccessStream, DataWriter = _windows_modules()
+    OcrEngine, SoftwareBitmap, BitmapPixelFormat, DataWriter = _windows_modules()
     engine = _windows_engine()
 
     # 超过系统上限时等比缩小
@@ -161,17 +163,13 @@ def _recognize_windows(img) -> str:
         r = max_dim / max(img.size)
         img = img.resize((max(1, int(img.width * r)), max(1, int(img.height * r))))
 
+    # 直接把 BGRA 像素交给 SoftwareBitmap，跳过 PNG 编码 + BitmapDecoder 解码
+    writer = DataWriter()
+    writer.write_bytes(img.convert("RGBA").tobytes("raw", "BGRA"))
+    bitmap = SoftwareBitmap.create_copy_from_buffer(
+        writer.detach_buffer(), BitmapPixelFormat.BGRA8, img.width, img.height)
+
     async def _run() -> str:
-        buf = io.BytesIO()
-        img.convert("RGB").save(buf, format="PNG")
-        stream = InMemoryRandomAccessStream()
-        writer = DataWriter(stream)
-        writer.write_bytes(buf.getvalue())
-        await writer.store_async()
-        await writer.flush_async()
-        stream.seek(0)
-        decoder = await BitmapDecoder.create_async(stream)
-        bitmap = await decoder.get_software_bitmap_async()
         result = await engine.recognize_async(bitmap)
         return "\n".join(line.text for line in result.lines)
 
@@ -202,13 +200,14 @@ def _recognize_tesseract(img) -> str:
 
 def recognize(img) -> str:
     """对 PIL.Image 做 OCR，返回清理后的文本。"""
-    b = backend()
-    if b == "windows":
-        return clean_text(_recognize_windows(img))
-    if b == "tesseract":
-        return clean_text(_recognize_tesseract(img))
-    raise RuntimeError(
-        "本机没有可用的 OCR 引擎：Windows 未安装 OCR 语言包"
-        "（设置 → 时间和语言 → 语言 → 添加语言功能 → 光学字符识别）。\n"
-        "也可以在程序目录下放置 tesseract\\tesseract.exe 作为回退。"
-    )
+    with _recognize_slots:
+        b = backend()
+        if b == "windows":
+            return clean_text(_recognize_windows(img))
+        if b == "tesseract":
+            return clean_text(_recognize_tesseract(img))
+        raise RuntimeError(
+            "本机没有可用的 OCR 引擎：Windows 未安装 OCR 语言包"
+            "（设置 → 时间和语言 → 语言 → 添加语言功能 → 光学字符识别）。\n"
+            "也可以在程序目录下放置 tesseract\\tesseract.exe 作为回退。"
+        )

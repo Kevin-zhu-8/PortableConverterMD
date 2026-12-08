@@ -227,3 +227,48 @@ def test_zip_entries_are_converted(tmp_path):
     text = open(convert_file(str(src), str(tmp_path / "o")), encoding="utf-8").read()
     assert "## inner/note.txt" in text and "压缩包里的内容" in text
     assert "skip.bin" not in text
+
+
+# ------------------------------------------------------------ 并行与尺寸自适应
+
+def test_scale_for_size_keeps_a4_at_two():
+    """普通 A4 页面保持 2 倍渲染，不因自适应变慢。"""
+    assert engine._scale_for_size(612, 792) == engine.PDF_RENDER_SCALE
+
+
+def test_scale_for_size_shrinks_large_pages():
+    """大图纸页面应降低倍率，避免渲染出巨图。"""
+    assert engine._scale_for_size(2384, 3370) < engine.PDF_RENDER_SCALE
+
+
+def test_fit_image_shrinks_oversized():
+    from PIL import Image
+
+    img = Image.new("RGB", (4000, 3000), "white")
+    out = engine._fit_image(img)
+    assert max(out.size) <= engine.OCR_MAX_LONG_EDGE
+
+
+def test_fit_image_keeps_normal_image():
+    from PIL import Image
+
+    img = Image.new("RGB", (800, 600), "white")
+    assert engine._fit_image(img) is img
+
+
+def test_parallel_same_name_does_not_overwrite(tmp_path):
+    """并行转换两个同名文件时，unique_path 与写入必须原子，不能互相覆盖。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    d1, d2 = tmp_path / "a", tmp_path / "b"
+    d1.mkdir(); d2.mkdir()
+    (d1 / "same.txt").write_text("FIRST", encoding="utf-8")
+    (d2 / "same.txt").write_text("SECOND", encoding="utf-8")
+    out_dir = str(tmp_path / "o")
+
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        outs = list(ex.map(lambda p: convert_file(p, out_dir),
+                           [str(d1 / "same.txt"), str(d2 / "same.txt")]))
+
+    assert len(set(outs)) == 2
+    assert sorted(open(p, encoding="utf-8").read() for p in outs) == ["FIRST", "SECOND"]

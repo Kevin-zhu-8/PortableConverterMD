@@ -1,6 +1,7 @@
 """PortableConverterMD — 文件转 Markdown 桌面工具"""
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
@@ -9,7 +10,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 import theme
 import engine
 import settings
-from converter import convert_file, get_app_dir
+from converter import MAX_WORKERS, convert_file, get_app_dir
 from ui import MainWindow
 
 
@@ -69,15 +70,23 @@ def _headless_convert(file_paths: list[str]):
     failed = []
     output_dirs = []
 
-    for path in supported:
-        out_dir = settings.output_dir_for(path)
-        try:
-            convert_file(path, out_dir)
-            success += 1
-            if out_dir not in output_dirs:
-                output_dirs.append(out_dir)
-        except Exception as e:
-            failed.append((os.path.basename(path), str(e)))
+    # 先在主线程算好输出目录，并行子线程不再访问 QSettings
+    def _convert_one(path: str, out_dir: str) -> str:
+        convert_file(path, out_dir)
+        return out_dir
+
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as ex:
+        futures = {ex.submit(_convert_one, p, settings.output_dir_for(p)): p
+                   for p in supported}
+        for fut in as_completed(futures):
+            path = futures[fut]
+            try:
+                out_dir = fut.result()
+                success += 1
+                if out_dir not in output_dirs:
+                    output_dirs.append(out_dir)
+            except Exception as e:
+                failed.append((os.path.basename(path), str(e)))
 
     total = len(supported)
     skipped = f"\n已跳过 {len(unsupported)} 个不支持的文件。" if unsupported else ""

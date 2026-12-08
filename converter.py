@@ -14,7 +14,10 @@ import engine
 __all__ = [
     "get_app_dir", "get_log_dir", "get_logger", "close_file_log",
     "convert_file", "convert_to_text", "supported_ext", "ocr_backend_label",
+    "MAX_WORKERS",
 ]
+
+MAX_WORKERS = engine.MAX_WORKERS
 
 
 def get_app_dir() -> str:

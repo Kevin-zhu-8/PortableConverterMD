@@ -14,6 +14,7 @@ from __future__ import annotations
 import csv as _csv
 import json as _json
 import os
+import threading
 import zipfile
 from pathlib import Path
 
@@ -23,8 +24,15 @@ import ocr
 
 PDF_TEXT_MIN = 40          # 判定“该页有文本层”的最小字符数
 PDF_RENDER_SCALE = 2.0     # 扫描页渲染倍率（实测 2 倍是清晰度/速度的平衡点）
+PDF_RENDER_SCALE_MIN = 0.5 # 超大页面（图纸）的下限，避免渲染出巨图
+OCR_TARGET_LONG_EDGE = 2000  # 送入 OCR 的图像目标长边（像素）
+OCR_MAX_LONG_EDGE = 2600     # 超过此长边才缩放，普通图片不重采样
+MAX_WORKERS = max(1, min(4, os.cpu_count() or 2))  # 文件级并行度
 ZIP_MAX_ENTRIES = 500
 ZIP_MAX_ENTRY_BYTES = 50 * 1024 * 1024
+
+# unique_path 检查与写入之间必须原子，否则并行转换同名文件会互相覆盖
+_OUTPUT_LOCK = threading.Lock()
 
 
 def _txt(path: str) -> str:
@@ -120,13 +128,36 @@ def _pptx_md(path: str) -> str:
 
 # ------------------------------------------------------------ PDF / 图片
 
+def _scale_for_size(width_pt: float, height_pt: float) -> float:
+    """按页面点尺寸算渲染倍率：普通 A4 仍是 2 倍，超大页面自动缩小。"""
+    longest = max(width_pt, height_pt) or 1.0
+    return max(PDF_RENDER_SCALE_MIN, min(PDF_RENDER_SCALE,
+                                         OCR_TARGET_LONG_EDGE / longest))
+
+
+def _fit_image(img):
+    """超大图片先缩到 OCR 目标长边，避免识别过慢。"""
+    from PIL import Image
+
+    longest = max(img.size) or 1
+    if longest <= OCR_MAX_LONG_EDGE:
+        return img
+    r = OCR_TARGET_LONG_EDGE / longest
+    return img.resize((max(1, int(img.width * r)), max(1, int(img.height * r))),
+                      Image.Resampling.LANCZOS)
+
+
 def _pdf_md(path: str) -> str:
-    """文本层优先；只对无文本页渲染 + OCR；按块并行，避免一次性渲染整本扫描件。"""
+    """文本层优先；只对无文本页渲染 + OCR。
+
+    pdfium 的文档对象不能跨线程并发使用（实测多线程各开文档并发渲染会原生崩溃），
+    所以渲染固定在当前线程；OCR 交给线程池，并让「渲染下一块」与「识别上一块」重叠。
+    """
     from concurrent.futures import ThreadPoolExecutor
 
     import pypdfium2 as pdfium
 
-    workers = max(1, min(4, (os.cpu_count() or 2)))
+    workers = MAX_WORKERS
     doc = pdfium.PdfDocument(path)
     try:
         texts: dict[int, str] = {}
@@ -142,15 +173,23 @@ def _pdf_md(path: str) -> str:
             else:
                 todo.append(i)
 
-        chunk = max(1, workers * 2)
-        for start in range(0, len(todo), chunk):
-            batch = todo[start:start + chunk]
-            bitmaps = {i: doc[i].render(scale=PDF_RENDER_SCALE) for i in batch}
-            images = {i: bitmaps[i].to_pil() for i in batch}
-            with ThreadPoolExecutor(max_workers=min(workers, len(batch))) as ex:
-                for i, page_text in zip(batch, ex.map(ocr.recognize, images.values())):
-                    texts[i] = (page_text or "").strip()
-            del bitmaps, images
+        def _render(index: int):
+            page = doc[index]
+            w, h = page.get_size()
+            return page.render(scale=_scale_for_size(w, h)).to_pil()
+
+        chunk = max(1, workers)
+        with ThreadPoolExecutor(max_workers=workers) as ocr_pool:
+            pending: list[tuple[int, object]] = []
+            for start in range(0, len(todo), chunk):
+                images = {i: _render(i) for i in todo[start:start + chunk]}
+                prev, pending = pending, [
+                    (i, ocr_pool.submit(ocr.recognize, img)) for i, img in images.items()
+                ]
+                for i, fut in prev:          # 渲染当前块时，上一块正在 OCR
+                    texts[i] = (fut.result() or "").strip()
+            for i, fut in pending:
+                texts[i] = (fut.result() or "").strip()
 
         if not any(texts.values()):
             raise RuntimeError("未能从该 PDF 中提取到文字（空白页、加密文档或图片无法识别）")
@@ -163,7 +202,7 @@ def _image_md(path: str) -> str:
     from PIL import Image
 
     with Image.open(path) as img:
-        return ocr.recognize(img)
+        return ocr.recognize(_fit_image(img))
 
 
 def _zip_md(path: str) -> str:
@@ -247,17 +286,18 @@ def convert_file(file_path: str, output_dir: str) -> str:
 
     text = convert_to_text(file_path)          # 失败在此抛出，磁盘上不产生任何文件
 
-    out_path = unique_path(os.path.join(output_dir, f"{Path(file_path).stem}.md"))
-    tmp_path = out_path + ".part"
-    try:
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            f.write(text)
-        os.replace(tmp_path, out_path)
-    except Exception:
+    with _OUTPUT_LOCK:                         # 并行转换时保证同名输出不互相覆盖
+        out_path = unique_path(os.path.join(output_dir, f"{Path(file_path).stem}.md"))
+        tmp_path = out_path + ".part"
         try:
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
-        except OSError:
-            pass
-        raise
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                f.write(text)
+            os.replace(tmp_path, out_path)
+        except Exception:
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except OSError:
+                pass
+            raise
     return out_path
