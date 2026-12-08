@@ -256,6 +256,19 @@ def test_fit_image_keeps_normal_image():
     assert engine._fit_image(img) is img
 
 
+def test_speed_profile_lowers_render_scale():
+    """速度优先档位应回到 2 倍渲染与更小的目标长边。"""
+    from PIL import Image
+
+    engine.set_ocr_profile(engine.OCR_SPEED)
+    try:
+        assert engine._scale_for_size(612, 792) == 2.0
+        img = Image.new("RGB", (5000, 4000), "white")
+        assert max(engine._fit_image(img).size) <= 2600
+    finally:
+        engine.set_ocr_profile(engine.OCR_QUALITY)
+
+
 def test_parallel_same_name_does_not_overwrite(tmp_path):
     """并行转换两个同名文件时，unique_path 与写入必须原子，不能互相覆盖。"""
     from concurrent.futures import ThreadPoolExecutor

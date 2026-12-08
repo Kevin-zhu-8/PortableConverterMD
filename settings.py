@@ -8,6 +8,7 @@
 - output/custom_dir  自定义输出目录（非空时优先于 mode）
 - startup/autostart  开机启动（实际状态以注册表 Run 项为准）
 - startup/keep_in_background  关闭窗口后继续在后台（托盘）运行
+- ocr/priority       OCR 模式：质量优先（默认）/ 速度优先
 - log/enabled        是否记录转换日志
 """
 from __future__ import annotations
@@ -25,10 +26,14 @@ MODE_SAME_DIR = "same_dir"
 MODE_SUBFOLDER = "subfolder"
 SUBFOLDER_NAME = "output"
 
+OCR_QUALITY = "quality"
+OCR_SPEED = "speed"
+
 _DEFAULTS = {
     "output/mode": MODE_SUBFOLDER,
     "output/custom_dir": "",
     "startup/keep_in_background": False,
+    "ocr/priority": OCR_QUALITY,
     "log/enabled": True,
 }
 
@@ -94,6 +99,18 @@ def output_dir_for(file_path: str, mode: str | None = None,
     if (mode or output_mode()) == MODE_SAME_DIR:
         return folder
     return os.path.join(folder, SUBFOLDER_NAME)
+
+
+# ---------------------------------------------------------------- OCR 模式
+
+def ocr_priority() -> str:
+    """OCR 模式：默认质量优先；非法值回退到质量优先。"""
+    value = str(_get("ocr/priority") or OCR_QUALITY)
+    return value if value in (OCR_QUALITY, OCR_SPEED) else OCR_QUALITY
+
+
+def set_ocr_priority(value: str) -> None:
+    _set("ocr/priority", value if value in (OCR_QUALITY, OCR_SPEED) else OCR_QUALITY)
 
 
 # ---------------------------------------------------------------- 后台常驻

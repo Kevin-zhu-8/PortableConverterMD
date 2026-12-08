@@ -307,6 +307,17 @@ def test_settings_panel_background_toggle_persists(qapp):
     panel.close()
 
 
+def test_settings_panel_switches_ocr_priority(qapp):
+    from settings_panel import SettingsPanel
+
+    panel = SettingsPanel()
+    panel.seg_ocr.set_index(0, animate=False)
+    assert settings.ocr_priority() == settings.OCR_SPEED
+    panel.seg_ocr.set_index(1, animate=False)
+    assert settings.ocr_priority() == settings.OCR_QUALITY
+    panel.close()
+
+
 # ------------------------------------------------------------ 并行转换
 
 def test_parallel_results_keep_input_order(qapp, tmp_path, monkeypatch):

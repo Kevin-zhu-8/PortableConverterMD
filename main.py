@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 import theme
 import engine
 import settings
-from converter import MAX_WORKERS, convert_file, get_app_dir
+from converter import MAX_WORKERS, convert_file, get_app_dir, set_ocr_profile
 from ui import MainWindow
 
 
@@ -54,6 +54,7 @@ def _headless_convert(file_paths: list[str]):
     不支持的文件类型会被跳过并如实告知，而不是报一堆转换异常。
     """
     _create_app()
+    set_ocr_profile(settings.ocr_priority())
 
     supported, unsupported = split_supported(file_paths)
 

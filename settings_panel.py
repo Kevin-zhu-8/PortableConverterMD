@@ -147,6 +147,19 @@ class SettingsPanel(QDialog):
         sec_out.body.addLayout(row_custom)
         root.addWidget(sec_out)
 
+        # ---------------- OCR 模式 ----------------
+        sec_ocr = _Section("OCR 模式")
+        self.seg_ocr = SegmentedControl(
+            ["速度优先", "质量优先"],
+            current=0 if settings.ocr_priority() == settings.OCR_SPEED else 1)
+        self.seg_ocr.changed.connect(self._on_ocr_priority)
+        sec_ocr.body.addWidget(self.seg_ocr)
+        self.lbl_ocr_hint = _label("质量优先识别更准，但扫描件转换更慢。",
+                                   theme.F_META, 400, "ink3")
+        self.lbl_ocr_hint.setWordWrap(True)
+        sec_ocr.body.addWidget(self.lbl_ocr_hint)
+        root.addWidget(sec_ocr)
+
         # ---------------- 启动与后台 ----------------
         sec_run = _Section("启动与后台")
         self.sw_autostart = ToggleSwitch(settings.autostart_enabled())
@@ -193,6 +206,10 @@ class SettingsPanel(QDialog):
         mode = settings.MODE_SAME_DIR if index == 0 else settings.MODE_SUBFOLDER
         settings.set_output_mode(mode)
         self.output_mode_changed.emit(mode)
+
+    def _on_ocr_priority(self, index: int) -> None:
+        settings.set_ocr_priority(
+            settings.OCR_SPEED if index == 0 else settings.OCR_QUALITY)
 
     def _pick_custom(self) -> None:
         start = settings.custom_dir() or ""

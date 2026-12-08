@@ -14,7 +14,7 @@ import engine
 __all__ = [
     "get_app_dir", "get_log_dir", "get_logger", "close_file_log",
     "convert_file", "convert_to_text", "supported_ext", "ocr_backend_label",
-    "MAX_WORKERS",
+    "MAX_WORKERS", "set_ocr_profile",
 ]
 
 MAX_WORKERS = engine.MAX_WORKERS
@@ -92,6 +92,11 @@ def close_file_log() -> None:
 
 
 # ------------------------------------------------------------ 转换
+
+def set_ocr_profile(name: str) -> None:
+    """选择 OCR 档位（quality=质量优先 / speed=速度优先）。"""
+    engine.set_ocr_profile(name)
+
 
 def convert_file(file_path: str, output_dir: str) -> str:
     """转换单个文件为 Markdown，返回输出文件路径。"""

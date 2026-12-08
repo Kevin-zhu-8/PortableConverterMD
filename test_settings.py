@@ -12,9 +12,11 @@ def _clean_settings():
     """每个用例前后都回到默认设置，避免互相影响。"""
     settings.set_custom_dir("")
     settings.set_output_mode(settings.MODE_SUBFOLDER)
+    settings.set_ocr_priority(settings.OCR_QUALITY)
     yield
     settings.set_custom_dir("")
     settings.set_output_mode(settings.MODE_SUBFOLDER)
+    settings.set_ocr_priority(settings.OCR_QUALITY)
 
 
 # ------------------------------------------------------------ 输出位置
@@ -53,6 +55,19 @@ def test_invalid_mode_falls_back_to_subfolder():
 def test_mode_labels_are_readable():
     assert "同目录" in settings.mode_label(settings.MODE_SAME_DIR)
     assert settings.SUBFOLDER_NAME in settings.mode_label(settings.MODE_SUBFOLDER)
+
+
+# ------------------------------------------------------------ OCR 模式
+
+def test_ocr_priority_defaults_to_quality():
+    assert settings.ocr_priority() == settings.OCR_QUALITY
+
+
+def test_ocr_priority_persists_and_falls_back():
+    settings.set_ocr_priority(settings.OCR_SPEED)
+    assert settings.ocr_priority() == settings.OCR_SPEED
+    settings.set_ocr_priority("nonsense")
+    assert settings.ocr_priority() == settings.OCR_QUALITY
 
 
 # ------------------------------------------------------------ 开关持久化

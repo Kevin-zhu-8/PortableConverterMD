@@ -28,6 +28,26 @@ PDF_RENDER_SCALE_MIN = 0.5 # 超大页面（图纸）的下限，避免渲染出
 OCR_TARGET_LONG_EDGE = 3000  # 送入 OCR 的图像目标长边（像素）
 OCR_MAX_LONG_EDGE = 4000     # 超过此长边才缩放，普通图片不重采样
 MAX_WORKERS = max(1, min(4, os.cpu_count() or 2))  # 文件级并行度
+
+OCR_QUALITY = "quality"
+OCR_SPEED = "speed"
+
+# 两套 OCR 参数，由调用方在转换前通过 set_ocr_profile() 选择
+_OCR_PROFILES = {
+    OCR_QUALITY: {"render_scale": PDF_RENDER_SCALE,
+                  "target_long_edge": OCR_TARGET_LONG_EDGE,
+                  "max_long_edge": OCR_MAX_LONG_EDGE},
+    OCR_SPEED: {"render_scale": 2.0,
+                "target_long_edge": 2000,
+                "max_long_edge": 2600},
+}
+_active_profile = _OCR_PROFILES[OCR_QUALITY]
+
+
+def set_ocr_profile(name: str) -> None:
+    """选择 OCR 档位；未知值回退到质量优先。"""
+    global _active_profile
+    _active_profile = _OCR_PROFILES.get(name, _OCR_PROFILES[OCR_QUALITY])
 ZIP_MAX_ENTRIES = 500
 ZIP_MAX_ENTRY_BYTES = 50 * 1024 * 1024
 
@@ -129,20 +149,22 @@ def _pptx_md(path: str) -> str:
 # ------------------------------------------------------------ PDF / 图片
 
 def _scale_for_size(width_pt: float, height_pt: float) -> float:
-    """按页面点尺寸算渲染倍率：普通 A4 仍是 2 倍，超大页面自动缩小。"""
+    """按当前 OCR 档位与页面点尺寸算渲染倍率：超大页面自动缩小。"""
     longest = max(width_pt, height_pt) or 1.0
-    return max(PDF_RENDER_SCALE_MIN, min(PDF_RENDER_SCALE,
-                                         OCR_TARGET_LONG_EDGE / longest))
+    profile = _active_profile
+    return max(PDF_RENDER_SCALE_MIN, min(profile["render_scale"],
+                                         profile["target_long_edge"] / longest))
 
 
 def _fit_image(img):
-    """超大图片先缩到 OCR 目标长边，避免识别过慢。"""
+    """超大图片先缩到当前档位的目标长边，避免识别过慢。"""
     from PIL import Image
 
     longest = max(img.size) or 1
-    if longest <= OCR_MAX_LONG_EDGE:
+    profile = _active_profile
+    if longest <= profile["max_long_edge"]:
         return img
-    r = OCR_TARGET_LONG_EDGE / longest
+    r = profile["target_long_edge"] / longest
     return img.resize((max(1, int(img.width * r)), max(1, int(img.height * r))),
                       Image.Resampling.LANCZOS)
 

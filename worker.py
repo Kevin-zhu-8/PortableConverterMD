@@ -7,7 +7,10 @@ from concurrent.futures import ThreadPoolExecutor
 from PySide6.QtCore import QThread, Signal
 
 import settings
-from converter import MAX_WORKERS, close_file_log, convert_file, get_log_dir, get_logger
+from converter import (
+    MAX_WORKERS, close_file_log, convert_file, get_log_dir, get_logger,
+    set_ocr_profile,
+)
 
 
 class ConvertWorker(QThread):
@@ -37,6 +40,9 @@ class ConvertWorker(QThread):
         results: list = [None] * total
         lock = threading.Lock()
         done = 0
+
+        # 在启动线程读取一次档位，所有文件共用（避免子线程访问 QSettings）
+        set_ocr_profile(settings.ocr_priority())
 
         # 日志目录不可写也不能让线程死掉（安装目录对普通用户只读）
         try:
