@@ -141,6 +141,54 @@ def test_csv_becomes_table(tmp_path):
     assert "| a | b |" in text and "| 3 | 4 |" in text
 
 
+@pytest.mark.parametrize("extension", ["csv", "TSV", "docx", "xlsx"])
+def test_table_structure_survives_conversion(tmp_path, extension):
+    rows = [["类别|名称", "备注"], ["甲,乙", "第一行\n第二行|末尾"]]
+    src = tmp_path / f"数据.{extension}"
+    if extension in ("csv", "TSV"):
+        import csv
+
+        with src.open("w", encoding="utf-8-sig", newline="") as f:
+            writer = csv.writer(f, delimiter="\t" if extension == "TSV" else ",")
+            writer.writerows(rows)
+    elif extension == "docx":
+        from docx import Document
+
+        doc = Document()
+        doc.add_paragraph("表前")
+        table = doc.add_table(rows=2, cols=2)
+        for row, values in zip(table.rows, rows):
+            for cell, value in zip(row.cells, values):
+                cell.text = value
+        doc.add_paragraph("表后")
+        doc.save(src)
+    else:
+        from openpyxl import Workbook
+
+        wb = Workbook()
+        for row in rows:
+            wb.active.append(row)
+        wb.save(src)
+
+    table_md = "| 类别\\|名称 | 备注 |\n| --- | --- |\n| 甲,乙 | 第一行<br>第二行\\|末尾 |"
+    expected = {
+        "docx": f"表前\n\n{table_md}\n\n表后",
+        "xlsx": f"# Sheet\n{table_md}",
+    }.get(extension, table_md)
+    assert engine.convert_to_text(str(src)) == expected
+
+
+def test_ragged_csv_keeps_extra_columns_and_empty_cells(tmp_path):
+    src = tmp_path / "t.csv"
+    src.write_text("名称,数量\n苹果,0,备注\n梨\n", encoding="utf-8")
+    assert engine.convert_to_text(str(src)).splitlines() == [
+        "| 名称 | 数量 |  |",
+        "| --- | --- | --- |",
+        "| 苹果 | 0 | 备注 |",
+        "| 梨 |  |  |",
+    ]
+
+
 def test_json_becomes_code_block(tmp_path):
     src = tmp_path / "t.json"
     src.write_text('{"k": "值"}', encoding="utf-8")
