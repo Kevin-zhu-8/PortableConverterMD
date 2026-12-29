@@ -16,6 +16,7 @@ import json as _json
 import os
 import threading
 import zipfile
+from collections.abc import Iterable
 from pathlib import Path
 
 import ocr
@@ -60,20 +61,33 @@ def _txt(path: str) -> str:
         return f.read()
 
 
-def _csv_md(path: str) -> str:
-    with open(path, "r", encoding="utf-8", errors="replace", newline="") as f:
-        rows = list(_csv.reader(f))
-    if not rows:
+def _table_cell(value: object) -> str:
+    """保持一个单元格占一列，单元格里的换行不拆成新行。"""
+    text = "" if value is None else str(value)
+    text = text.replace("\\", "\\\\").replace("|", "\\|")
+    return text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br>")
+
+
+def _table_md(rows: Iterable[Iterable[object]]) -> str:
+    """按最宽的行补齐列数，避免表头较短时末尾的数据被截掉。"""
+    lines: list[tuple[str, int]] = []
+    width = 0
+    for row in rows:
+        cells = [_table_cell(value) for value in row]
+        if cells:
+            lines.append(("| " + " | ".join(cells) + " |", len(cells)))
+            width = max(width, len(cells))
+    if not lines:
         return ""
-    head, body = rows[0], rows[1:]
-    width = max(len(head), max((len(r) for r in body), default=0))
-    head = head + [""] * (width - len(head))
-    out = ["| " + " | ".join(head) + " |",
-           "| " + " | ".join("---" for _ in range(width)) + " |"]
-    for row in body:
-        row = row + [""] * (width - len(row))
-        out.append("| " + " | ".join(c.replace("|", "\\|") for c in row) + " |")
+    out = [line + "  |" * (width - size) for line, size in lines]
+    out.insert(1, "|" + " --- |" * width)
     return "\n".join(out)
+
+
+def _csv_md(path: str) -> str:
+    delimiter = "\t" if Path(path).suffix.lower() == ".tsv" else ","
+    with open(path, "r", encoding="utf-8-sig", errors="replace", newline="") as f:
+        return _table_md(_csv.reader(f, delimiter=delimiter))
 
 
 def _json_md(path: str) -> str:
@@ -107,9 +121,8 @@ def _docx_md(path: str) -> str:
         if child.tag.endswith("}p"):
             parts.append(Paragraph(child, doc).text)
         elif child.tag.endswith("}tbl"):
-            for row in Table(child, doc).rows:
-                parts.append("| " + " | ".join(c.text.replace("\n", " ") for c in row.cells) + " |")
-            parts.append("")
+            table = Table(child, doc)
+            parts.append(_table_md((c.text for c in row.cells) for row in table.rows))
     return "\n\n".join(parts).strip()
 
 
@@ -121,10 +134,10 @@ def _xlsx_md(path: str) -> str:
         parts: list[str] = []
         for ws in wb.worksheets:
             parts.append(f"# {ws.title}")
-            for row in ws.iter_rows(values_only=True):
-                cells = ["" if c is None else str(c).replace("\n", " ") for c in row]
-                if any(cells):
-                    parts.append("| " + " | ".join(cells) + " |")
+            rows = ws.iter_rows(values_only=True)
+            parts.append(_table_md(
+                row for row in rows if any(c is not None and c != "" for c in row)
+            ))
             parts.append("")
         return "\n".join(parts).strip()
     finally:
